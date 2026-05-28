@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f8fafc">
+<title>VitalCheck — Tensiómetro Inteligente</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#f8fafc;--card:#fff;--text:#0f172a;--text2:#64748b;--text3:#94a3b8;
+  --border:#e2e8f0;--blue:#0066ff;--blue-light:#e8f0fe;
+  --red:#ef4444;--red-light:#fef2f2;--green:#22c55e;--green-light:#f0fdf4;
+  --yellow:#eab308;--yellow-light:#fefce8;--orange:#f97316;
+  --shadow:0 1px 3px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.04);
+  --shadow-lg:0 10px 25px rgba(0,0,0,.08);--radius:16px;
+}
+html,body{height:100%;overflow:hidden}
+body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text)}
+
+.app{max-width:420px;margin:0 auto;height:100vh;height:100dvh;position:relative;overflow:hidden;background:var(--bg)}
+.page{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 16px 96px;opacity:0;pointer-events:none;transition:opacity .25s ease}
+.page.active{opacity:1;pointer-events:auto}
+.header{padding:16px 4px 12px;display:flex;justify-content:space-between;align-items:center}
+.header h1{font-size:22px;font-weight:700;letter-spacing:-.5px}
+
+.card{background:var(--card);border-radius:var(--radius);padding:20px;box-shadow:var(--shadow);border:1px solid var(--border);margin-bottom:10px}
+
+/* ── Nav ── */
+.bottom-nav{position:absolute;bottom:0;left:0;right:0;background:rgba(255,255,255,.92);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-top:1px solid var(--border);display:flex;justify-content:space-around;padding:8px 0 max(8px,env(safe-area-inset-bottom));z-index:100}
+.nav-btn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 10px;border:none;background:none;cursor:pointer;color:var(--text3);font-size:10px;font-family:'DM Sans',sans-serif;font-weight:500;transition:color .2s}
+.nav-btn.active{color:var(--blue)}
+.nav-btn svg{width:22px;height:22px}
+
+/* ── Animations ── */
+@keyframes pulse-ring{0%{transform:scale(.95);opacity:1}50%{transform:scale(1.08);opacity:.7}100%{transform:scale(.95);opacity:1}}
+@keyframes heartbeat{0%,100%{transform:scale(1)}15%{transform:scale(1.15)}30%{transform:scale(1)}45%{transform:scale(1.1)}}
+@keyframes scan-sweep{to{transform:rotate(360deg)}}
+@keyframes slide-in{from{transform:translate(-50%,-100%);opacity:0}to{transform:translate(-50%,0);opacity:1}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+.pulse-anim{animation:pulse-ring 2s ease-in-out infinite}
+.heartbeat{animation:heartbeat 1s ease-in-out infinite}
+.scan-sweep{animation:scan-sweep 2s linear infinite}
+.fade-up{animation:fadeUp .5s ease forwards}
+
+/* ── Toast ── */
+.toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);max-width:390px;width:calc(100% - 32px);z-index:200;animation:slide-in .4s cubic-bezier(.16,1,.3,1)}
+.toast-inner{display:flex;align-items:center;gap:10px;padding:14px 18px;background:#fff;border-radius:var(--radius);box-shadow:var(--shadow-lg);border:1px solid var(--border)}
+
+/* ── Gauge circle ── */
+.gauge{width:120px;height:120px;border-radius:50%;margin:0 auto 16px;display:flex;align-items:center;justify-content:center}
+
+/* ── Toggle buttons ── */
+.toggle-group{display:flex;gap:4px;margin-bottom:14px;background:#f1f5f9;border-radius:12px;padding:4px}
+.toggle-btn{flex:1;padding:10px;border-radius:10px;border:none;font-weight:600;font-size:13px;font-family:'DM Sans',sans-serif;cursor:pointer;transition:all .2s;background:transparent;color:var(--text3)}
+.toggle-btn.active{background:#fff;color:var(--text);box-shadow:var(--shadow)}
+
+/* ── Chart canvas ── */
+.chart-wrap{position:relative;width:100%;height:220px}
+.chart-wrap canvas{width:100%!important;height:100%!important}
+
+/* ── Inputs ── */
+.profile-input{width:100%;border:none;outline:none;font-size:14px;font-weight:500;font-family:'DM Sans',sans-serif;background:transparent;color:var(--text)}
+
+/* ── Signal bars ── */
+.signal{display:flex;gap:2px;align-items:flex-end}
+.signal-bar{width:3px;border-radius:1px}
+
+/* ── Badge ── */
+.badge{display:inline-flex;padding:4px 12px;border-radius:8px;font-size:12px;font-weight:600}
+
+/* ── Misc ── */
+.mono{font-family:'Space Mono',monospace}
+.flex{display:flex}.flex-col{flex-direction:column}.items-center{align-items:center}.justify-center{justify-content:center}.gap-8{gap:8px}.gap-12{gap:12px}.text-center{text-align:center}
+</style>
+</head>
+<body>
+
+<div class="app" id="app">
+
+  <!-- ═══ TOAST ═══ -->
+  <div id="toast" class="toast" style="display:none"></div>
+
+  <!-- ═══ PAGE: HOME ═══ -->
+  <div id="page-home" class="page active">
+    <div class="header">
+      <div>
+        <h1>VitalCheck</h1>
+        <p style="color:var(--text2);font-size:13px;margin-top:2px" id="home-date"></p>
+      </div>
+      <div id="bt-indicator" onclick="switchTab('bluetooth')" style="width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;cursor:pointer"></div>
+    </div>
+
+    <!-- Main Card -->
+    <div class="card fade-up" style="text-align:center;position:relative;overflow:hidden">
+      <div style="position:absolute;top:-40px;right:-40px;width:120px;height:120px;border-radius:50%;background:linear-gradient(135deg,#e8f0fe,transparent 70%)"></div>
+      <div style="position:absolute;bottom:-30px;left:-30px;width:80px;height:80px;border-radius:50%;background:linear-gradient(315deg,#fef2f2,transparent 70%)"></div>
+      <p style="font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:1.5px;margin-bottom:20px">Presión Arterial</p>
+      <div id="gauge-area"></div>
+      <button id="btn-measure" onclick="startMeasure()" style="width:100%;padding:14px;margin-top:16px;border-radius:12px;background:linear-gradient(135deg,#0066ff,#0052cc);color:#fff;border:none;font-size:15px;font-weight:600;font-family:'DM Sans',sans-serif;cursor:pointer;box-shadow:0 4px 12px rgba(0,102,255,.3)">Iniciar Medición</button>
+    </div>
+
+    <!-- Quick Stats -->
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div class="card" style="padding:16px">
+        <p style="font-size:11px;color:var(--text3);font-weight:500;text-transform:uppercase;letter-spacing:1px">Última SYS</p>
+        <p class="mono" style="font-size:28px;font-weight:700;margin-top:4px" id="stat-sys">---</p>
+        <p style="font-size:11px;color:var(--text3)">mmHg</p>
+      </div>
+      <div class="card" style="padding:16px">
+        <p style="font-size:11px;color:var(--text3);font-weight:500;text-transform:uppercase;letter-spacing:1px">Última DIA</p>
+        <p class="mono" style="font-size:28px;font-weight:700;margin-top:4px" id="stat-dia">---</p>
+        <p style="font-size:11px;color:var(--text3)">mmHg</p>
+      </div>
+    </div>
+
+    <!-- Reminder -->
+    <div class="card" style="padding:16px">
+      <div class="flex items-center gap-12">
+        <div style="width:36px;height:36px;border-radius:10px;background:var(--blue-light);display:flex;align-items:center;justify-content:center;font-size:16px">🔔</div>
+        <div style="flex:1">
+          <p style="font-size:13px;font-weight:600">Recordatorio diario</p>
+          <p style="font-size:11px;color:var(--text3)">Próxima medición: 7:00 AM</p>
+        </div>
+        <div class="badge" style="background:var(--green-light);color:var(--green);font-size:11px">Activo</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ PAGE: BLUETOOTH ═══ -->
+  <div id="page-bluetooth" class="page">
+    <div class="header"><h1>Bluetooth</h1></div>
+
+    <div class="card text-center" style="padding:24px;margin-bottom:14px">
+      <div id="bt-status-circle" style="width:80px;height:80px;border-radius:50%;margin:0 auto 16px;display:flex;align-items:center;justify-content:center">
+        <svg id="bt-icon-main" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:28px;height:28px">
+          <polyline points="6.5 6.5 17.5 17.5 12 22 12 2 17.5 6.5 6.5 17.5"/>
+        </svg>
+      </div>
+      <p style="font-weight:600;font-size:16px" id="bt-status-text">Desconectado</p>
+      <p style="font-size:13px;color:var(--text2);margin-top:4px" id="bt-status-sub">Busca tu tensiómetro</p>
+      <button id="btn-bt" onclick="toggleBluetooth()" style="margin-top:16px;padding:12px 32px;border-radius:12px;border:none;background:var(--blue);color:#fff;font-size:14px;font-weight:600;font-family:'DM Sans',sans-serif;cursor:pointer;box-shadow:0 4px 12px rgba(0,102,255,.25)">Buscar Dispositivo</button>
+    </div>
+
+    <p style="font-size:12px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;padding-left:4px">Dispositivos disponibles</p>
+    <div id="bt-devices"></div>
+
+    <!-- Tech Info -->
+    <div class="card" style="padding:14px;margin-top:4px">
+      <p style="font-size:12px;font-weight:600;margin-bottom:8px">Especificaciones</p>
+      <div id="bt-specs"></div>
+    </div>
+  </div>
+
+  <!-- ═══ PAGE: HISTORY ═══ -->
+  <div id="page-history" class="page">
+    <div class="header">
+      <h1>Historial</h1>
+      <span class="badge" style="background:var(--blue-light);color:var(--blue)" id="history-count">0 registros</span>
+    </div>
+    <div id="history-list"></div>
+  </div>
+
+  <!-- ═══ PAGE: CHARTS ═══ -->
+  <div id="page-charts" class="page">
+    <div class="header"><h1>Gráficas</h1></div>
+
+    <div class="toggle-group">
+      <button class="toggle-btn active" id="tog-pressure" onclick="switchChart('pressure')">Presión</button>
+      <button class="toggle-btn" id="tog-pulse" onclick="switchChart('pulse')">Pulso</button>
+    </div>
+
+    <div class="card" style="padding:16px 12px 12px">
+      <p style="font-size:12px;font-weight:600;color:var(--text2);margin-bottom:12px" id="chart-title">Presión Arterial — Últimos 7 días</p>
+      <div class="chart-wrap"><canvas id="mainChart"></canvas></div>
+    </div>
+
+    <!-- Legend -->
+    <div class="card" style="padding:14px">
+      <p style="font-size:12px;font-weight:600;margin-bottom:10px">Rangos de referencia</p>
+      <div id="legend-rows"></div>
+    </div>
+
+    <!-- Stats Summary -->
+    <div class="card" style="padding:14px">
+      <p style="font-size:12px;font-weight:600;margin-bottom:10px">Resumen semanal</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px" id="weekly-stats"></div>
+    </div>
+  </div>
+
+  <!-- ═══ PAGE: PROFILE ═══ -->
+  <div id="page-profile" class="page">
+    <div class="header"><h1>Perfil</h1></div>
+
+    <div class="card text-center" style="padding:24px;margin-bottom:14px">
+      <div id="avatar" style="width:80px;height:80px;border-radius:50%;margin:0 auto 12px;background:linear-gradient(135deg,#0066ff,#0052cc);display:flex;align-items:center;justify-content:center;font-size:32px;color:#fff;font-weight:700;box-shadow:0 4px 15px rgba(0,102,255,.3)">C</div>
+      <p style="font-size:18px;font-weight:700" id="profile-name-display">Carlos M.</p>
+      <p style="font-size:13px;color:var(--text2)">Paciente • ID-2025-0042</p>
+    </div>
+
+    <div class="card" style="padding:6px" id="profile-fields"></div>
+
+    <div class="card text-center" style="padding:14px">
+      <p style="font-size:15px;font-weight:700;color:var(--blue)">VitalCheck</p>
+      <p style="font-size:11px;color:var(--text3);margin-top:4px">Tensiómetro Inteligente v1.0</p>
+      <p style="font-size:11px;color:var(--text3)">Proyecto Académico — Ingeniería Biomédica</p>
+      <div class="flex justify-center gap-8" style="margin-top:12px">
+        <span class="badge" style="background:#f1f5f9;color:var(--text2);font-size:10px">ESP32</span>
+        <span class="badge" style="background:#f1f5f9;color:var(--text2);font-size:10px">BLE</span>
+        <span class="badge" style="background:#f1f5f9;color:var(--text2);font-size:10px">Arduino</span>
+      </div>
+    </div>
+
+    <div class="card" style="padding:0" id="profile-actions"></div>
+  </div>
+
+  <!-- ═══ BOTTOM NAV ═══ -->
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="home" onclick="switchTab('home')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      Inicio
+    </button>
+    <button class="nav-btn" data-tab="bluetooth" onclick="switchTab('bluetooth')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6.5 6.5 17.5 17.5 12 22 12 2 17.5 6.5 6.5 17.5"/></svg>
+      Bluetooth
+    </button>
+    <button class="nav-btn" data-tab="history" onclick="switchTab('history')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      Historial
+    </button>
+    <button class="nav-btn" data-tab="charts" onclick="switchTab('charts')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+      Gráficas
+    </button>
+    <button class="nav-btn" data-tab="profile" onclick="switchTab('profile')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      Perfil
+    </button>
+  </nav>
+</div>
+
+<script>
+// ═══════════════════════════════════════
+//  STATE
+// ═══════════════════════════════════════
+const MONTHS = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
+const DAYS_W = ["Dom","Lun","Mar","Mié","Jue","Vie","Sáb"];
+
+let btConnected = false;
+let btScanning = false;
+let measuring = false;
+let currentReading = null;
+let currentChart = "pressure";
+let chartInstance = null;
+
+const profile = { nombre:"Carlos M.", edad:"45", peso:"78", sexo:"Masculino", antecedentes:"Ninguno" };
+
+const history = [];
+
+// Generate 14 days of history
+for (let i = 13; i >= 0; i--) {
+  const d = new Date(); d.setDate(d.getDate() - i);
+  const r = genReading();
+  history.push({
+    ...r,
+    date: fmtDate(d),
+    fullDate: d.toLocaleDateString("es-CO"),
+    time: `${7+Math.floor(Math.random()*3)}:${String(Math.floor(Math.random()*60)).padStart(2,"0")}`
+  });
+}
+
+// ═══════════════════════════════════════
+//  HELPERS
+// ═══════════════════════════════════════
+function fmtDate(d){ return `${d.getDate()}/${MONTHS[d.getMonth()]}` }
+function fmtTime(d){ return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}` }
+
+function genReading(){
+  return {
+    sys: Math.floor(105 + Math.random()*55),
+    dia: Math.floor(60 + Math.random()*35),
+    bpm: Math.floor(58 + Math.random()*40),
+    irregular: Math.random() < 0.15
+  };
+}
+
+function classify(sys, dia){
+  if(sys<120&&dia<80) return {label:"Normal",color:"#22c55e",bg:"#f0fdf4",icon:"✓"};
+  if(sys<130&&dia<85) return {label:"Elevada",color:"#eab308",bg:"#fefce8",icon:"!"};
+  if(sys<140&&dia<90) return {label:"Hipertensión G1",color:"#f97316",bg:"#fff7ed",icon:"⚠"};
+  return {label:"Hipertensión G2",color:"#ef4444",bg:"#fef2f2",icon:"⚠"};
+}
+
+// ═══════════════════════════════════════
+//  TOAST
+// ═══════════════════════════════════════
+let toastTimer = null;
+function showToast(msg, type){
+  const el = document.getElementById("toast");
+  const borderColor = type==="success"?"var(--green)":type==="danger"?"var(--red)":"var(--yellow)";
+  const icon = type==="danger"?"⚠️":type==="success"?"✅":"⚠️";
+  el.innerHTML = `<div class="toast-inner" style="border-left:4px solid ${borderColor}"><span style="font-size:18px">${icon}</span><span style="font-size:13px;font-weight:500;flex:1">${msg}</span></div>`;
+  el.style.display = "block";
+  el.style.animation = "none";
+  el.offsetHeight; // reflow
+  el.style.animation = "slide-in .4s cubic-bezier(.16,1,.3,1)";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>{ el.style.display="none"; }, 3500);
+}
+
+// ═══════════════════════════════════════
+//  NAVIGATION
+// ═══════════════════════════════════════
+function switchTab(tab){
+  document.querySelectorAll(".page").forEach(p=>p.classList.remove("active"));
+  document.getElementById("page-"+tab).classList.add("active");
+  document.querySelectorAll(".nav-btn").forEach(b=>{
+    b.classList.toggle("active", b.dataset.tab===tab);
+  });
+  if(tab==="history") renderHistory();
+  if(tab==="charts") renderCharts();
+}
+
+// ═══════════════════════════════════════
+//  HOME PAGE
+// ═══════════════════════════════════════
+function renderHome(){
+  const now = new Date();
+  document.getElementById("home-date").textContent = `${DAYS_W[now.getDay()]}, ${now.getDate()} ${MONTHS[now.getMonth()]} ${now.getFullYear()}`;
+  updateBtIndicator();
+  renderGauge();
+}
+
+function updateBtIndicator(){
+  const el = document.getElementById("bt-indicator");
+  el.style.background = btConnected?"var(--green-light)":"var(--red-light)";
+  el.style.border = `1.5px solid ${btConnected?"var(--green)":"var(--red)"}`;
+  el.innerHTML = `<div style="width:8px;height:8px;border-radius:50%;background:${btConnected?"var(--green)":"var(--red)"}"></div>`;
+}
+
+function renderGauge(){
+  const area = document.getElementById("gauge-area");
+  if(measuring){
+    // handled by startMeasure interval
+    return;
+  }
+  if(currentReading){
+    const cls = classify(currentReading.sys, currentReading.dia);
+    area.innerHTML = `
+      <div style="padding:8px 0">
+        <div style="display:inline-flex;align-items:baseline;gap:4px">
+          <span class="mono" style="font-size:56px;font-weight:700;color:${cls.color};line-height:1">${currentReading.sys}</span>
+          <span style="font-size:20px;color:var(--text3)">/</span>
+          <span class="mono" style="font-size:36px;font-weight:700;color:${cls.color};line-height:1">${currentReading.dia}</span>
+          <span style="font-size:13px;color:var(--text3);margin-left:4px">mmHg</span>
+        </div>
+        <div style="margin-top:12px">
+          <span style="display:inline-flex;align-items:center;gap:6px;padding:6px 16px;border-radius:20px;background:${cls.bg};border:1px solid ${cls.color}30;font-size:12px;font-weight:600;color:${cls.color}">${cls.icon} ${cls.label}</span>
+        </div>
+        <div class="flex justify-center gap-8" style="margin-top:20px;gap:32px">
+          <div class="text-center">
+            <div class="heartbeat" style="display:inline-block;margin-bottom:4px">
+              <svg viewBox="0 0 24 24" fill="#ef4444" stroke="#ef4444" stroke-width="2" style="width:18px;height:18px"><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
+            </div>
+            <p class="mono" style="font-size:22px;font-weight:700">${currentReading.bpm}</p>
+            <p style="font-size:11px;color:var(--text3)">BPM</p>
+          </div>
+          ${currentReading.irregular?`
+          <div class="text-center">
+            <div style="margin-bottom:4px"><svg viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2" style="width:20px;height:20px" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" fill="#fef2f2"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
+            <p style="font-size:12px;font-weight:600;color:var(--red)">Arritmia</p>
+            <p style="font-size:11px;color:var(--text3)">Detectada</p>
+          </div>`:""}
+        </div>
+      </div>`;
+    document.getElementById("stat-sys").textContent = currentReading.sys;
+    document.getElementById("stat-dia").textContent = currentReading.dia;
+  } else {
+    area.innerHTML = `
+      <div style="padding:24px 0">
+        <div class="gauge" style="background:linear-gradient(135deg,#f1f5f9,#e2e8f0)"><span style="font-size:36px">🩺</span></div>
+        <p style="color:var(--text3);font-size:14px">Sin lectura reciente</p>
+      </div>`;
+  }
+}
+
+// ═══════════════════════════════════════
+//  MEASUREMENT
+// ═══════════════════════════════════════
+function startMeasure(){
+  if(!btConnected){ showToast("Conecta el dispositivo primero","warning"); return; }
+  if(measuring) return;
+  measuring = true;
+  let progress = 0;
+  const area = document.getElementById("gauge-area");
+  const btn = document.getElementById("btn-measure");
+  btn.textContent = "Midiendo...";
+  btn.style.background = "#94a3b8";
+  btn.style.boxShadow = "none";
+  btn.style.cursor = "default";
+
+  const iv = setInterval(()=>{
+    progress += 2;
+    area.innerHTML = `
+      <div style="padding:20px 0">
+        <div class="gauge pulse-anim" style="background:linear-gradient(135deg,var(--blue-light),#dbeafe);border:3px solid var(--blue)">
+          <span class="mono" style="font-size:24px;color:var(--blue);font-weight:700">${Math.floor(progress)}%</span>
+        </div>
+        <div style="height:4px;background:#e2e8f0;border-radius:4px;margin:0 40px;overflow:hidden">
+          <div style="height:100%;width:${progress}%;background:var(--blue);border-radius:4px;transition:width .08s linear"></div>
+        </div>
+        <p style="color:var(--text2);font-size:13px;margin-top:12px">Tomando lectura...</p>
+      </div>`;
+    if(progress >= 100){
+      clearInterval(iv);
+      measuring = false;
+      const r = genReading();
+      const now = new Date();
+      currentReading = { ...r, date:fmtDate(now), fullDate:now.toLocaleDateString("es-CO"), time:fmtTime(now) };
+      history.push(currentReading);
+
+      btn.textContent = "Iniciar Medición";
+      btn.style.background = "linear-gradient(135deg,#0066ff,#0052cc)";
+      btn.style.boxShadow = "0 4px 12px rgba(0,102,255,.3)";
+      btn.style.cursor = "pointer";
+      renderGauge();
+
+      const cls = classify(r.sys, r.dia);
+      if(cls.label !== "Normal") showToast(`${cls.icon} ${cls.label}: ${r.sys}/${r.dia} mmHg`,"warning");
+      if(r.irregular) setTimeout(()=>showToast("⚠ Posible arritmia detectada","danger"), 500);
+    }
+  }, 80);
+}
+
+// ═══════════════════════════════════════
+//  BLUETOOTH PAGE
+// ═══════════════════════════════════════
+function renderBluetooth(){
+  const devices = [
+    {name:"VitalCheck-BT01",id:"ESP32-A4:CF:12",rssi:-45,type:"Tensiómetro"},
+    {name:"HC-05 Monitor",id:"HC05-3B:22:9F",rssi:-62,type:"Módulo BT"},
+    {name:"ESP32-BLE Med",id:"ESP32-7D:11:AB",rssi:-71,type:"BLE Sensor"}
+  ];
+  const list = document.getElementById("bt-devices");
+  list.innerHTML = devices.map((d,i)=>{
+    const connected = btConnected && i===0;
+    const bars = [6,9,12,15].map((h,j)=>`<div class="signal-bar" style="width:3px;height:${h}px;background:${Math.abs(d.rssi)<50+j*10?"var(--green)":"#e2e8f0"}"></div>`).join("");
+    return `
+    <div class="card fade-up" style="padding:14px;display:flex;align-items:center;gap:12px;opacity:${connected?1:.7};border:${connected?"1.5px solid var(--green)":"1px solid var(--border)"}">
+      <div style="width:40px;height:40px;border-radius:10px;background:${connected?"var(--green-light)":"var(--blue-light)"};display:flex;align-items:center;justify-content:center;font-size:18px">${connected?"✓":"📡"}</div>
+      <div style="flex:1">
+        <p style="font-size:14px;font-weight:600">${d.name}</p>
+        <p style="font-size:11px;color:var(--text3)">${d.id} • ${d.type}</p>
+      </div>
+      <div style="text-align:right">
+        <p class="mono" style="font-size:12px;color:var(--text3)">${d.rssi} dBm</p>
+        <div class="signal" style="margin-top:4px;justify-content:flex-end">${bars}</div>
+      </div>
+    </div>`;
+  }).join("");
+
+  const specs = [["Protocolo","Bluetooth Low Energy (BLE)"],["Módulo","ESP32-WROOM-32"],["Comunicación","UART Serial @ 9600bps"],["Alcance","~10 metros"]];
+  document.getElementById("bt-specs").innerHTML = specs.map((s,i)=>`
+    <div style="display:flex;justify-content:space-between;padding:6px 0;${i<3?"border-bottom:1px solid var(--border)":""}">
+      <span style="font-size:12px;color:var(--text2)">${s[0]}</span>
+      <span class="mono" style="font-size:12px;font-weight:500">${s[1]}</span>
+    </div>`).join("");
+
+  updateBtUI();
+}
+
+function updateBtUI(){
+  const circle = document.getElementById("bt-status-circle");
+  const icon = document.getElementById("bt-icon-main");
+  const txt = document.getElementById("bt-status-text");
+  const sub = document.getElementById("bt-status-sub");
+  const btn = document.getElementById("btn-bt");
+
+  if(btConnected){
+    circle.style.background = "var(--green-light)";
+    circle.style.border = "3px solid var(--green)";
+    icon.style.color = "var(--green)";
+    icon.className = "";
+    txt.textContent = "Conectado";
+    sub.textContent = "VitalCheck-BT01 • ESP32";
+    btn.textContent = "Desconectar";
+    btn.style.background = "var(--red-light)";
+    btn.style.color = "var(--red)";
+    btn.style.border = "1.5px solid var(--red)";
+    btn.style.boxShadow = "none";
+  } else if(btScanning){
+    circle.style.background = "var(--blue-light)";
+    circle.style.border = "3px solid var(--blue)";
+    icon.style.color = "var(--blue)";
+    icon.className = "scan-sweep";
+    txt.textContent = "Buscando...";
+    sub.textContent = "Escaneando dispositivos cercanos...";
+    btn.textContent = "Buscando...";
+    btn.style.background = "#94a3b8";
+    btn.style.color = "#fff";
+    btn.style.border = "none";
+    btn.disabled = true;
+  } else {
+    circle.style.background = "#f1f5f9";
+    circle.style.border = "3px solid #cbd5e1";
+    icon.style.color = "#94a3b8";
+    icon.className = "";
+    txt.textContent = "Desconectado";
+    sub.textContent = "Busca tu tensiómetro";
+    btn.textContent = "Buscar Dispositivo";
+    btn.style.background = "var(--blue)";
+    btn.style.color = "#fff";
+    btn.style.border = "none";
+    btn.style.boxShadow = "0 4px 12px rgba(0,102,255,.25)";
+    btn.disabled = false;
+  }
+}
+
+function toggleBluetooth(){
+  if(btConnected){
+    btConnected = false;
+    updateBtUI();
+    updateBtIndicator();
+    renderBluetooth();
+    showToast("Dispositivo desconectado","warning");
+    return;
+  }
+  btScanning = true;
+  updateBtUI();
+  setTimeout(()=>{
+    btScanning = false;
+    btConnected = true;
+    updateBtUI();
+    updateBtIndicator();
+    renderBluetooth();
+    showToast("Dispositivo conectado","success");
+  }, 2500);
+}
+
+// ═══════════════════════════════════════
+//  HISTORY PAGE
+// ═══════════════════════════════════════
+function renderHistory(){
+  document.getElementById("history-count").textContent = history.length + " registros";
+  const list = document.getElementById("history-list");
+  const reversed = [...history].reverse();
+  list.innerHTML = reversed.map((r,i)=>{
+    const cls = classify(r.sys, r.dia);
+    return `
+    <div class="card fade-up" style="padding:14px;display:flex;align-items:center;gap:12px">
+      <div style="width:44px;height:44px;border-radius:12px;background:${cls.bg};border:1.5px solid ${cls.color}40;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:${cls.color}">${cls.icon}</div>
+      <div style="flex:1">
+        <div style="display:flex;align-items:baseline;gap:6px">
+          <span class="mono" style="font-size:18px;font-weight:700">${r.sys}/${r.dia}</span>
+          <span style="font-size:11px;color:var(--text3)">mmHg</span>
+        </div>
+        <div class="flex gap-8" style="margin-top:2px">
+          <span style="font-size:11px;color:var(--text2)">♥ ${r.bpm} BPM</span>
+          ${r.irregular?'<span style="font-size:10px;color:var(--red);font-weight:600">⚠ Arritmia</span>':""}
+        </div>
+      </div>
+      <div style="text-align:right">
+        <p style="font-size:12px;font-weight:500">${r.date}</p>
+        <p style="font-size:11px;color:var(--text3)">${r.time}</p>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+// ═══════════════════════════════════════
+//  CHARTS PAGE
+// ═══════════════════════════════════════
+function switchChart(type){
+  currentChart = type;
+  document.getElementById("tog-pressure").classList.toggle("active", type==="pressure");
+  document.getElementById("tog-pulse").classList.toggle("active", type==="pulse");
+  document.getElementById("chart-title").textContent = type==="pressure"?"Presión Arterial — Últimos 7 días":"Frecuencia Cardíaca — Últimos 7 días";
+  buildChart();
+}
+
+function renderCharts(){
+  buildChart();
+  // Legend
+  const legends = [
+    {label:"Normal",range:"< 120/80",color:"#22c55e"},
+    {label:"Elevada",range:"120-129/80-84",color:"#eab308"},
+    {label:"Hipertensión G1",range:"130-139/85-89",color:"#f97316"},
+    {label:"Hipertensión G2",range:"≥ 140/90",color:"#ef4444"}
+  ];
+  document.getElementById("legend-rows").innerHTML = legends.map((l,i)=>`
+    <div style="display:flex;align-items:center;gap:8px;padding:5px 0">
+      <div style="width:10px;height:10px;border-radius:3px;background:${l.color}"></div>
+      <span style="font-size:12px;flex:1">${l.label}</span>
+      <span class="mono" style="font-size:12px;color:var(--text2)">${l.range}</span>
+    </div>`).join("");
+
+  // Weekly stats
+  const last7 = history.slice(-7);
+  const avgSys = Math.round(last7.reduce((a,b)=>a+b.sys,0)/last7.length);
+  const avgDia = Math.round(last7.reduce((a,b)=>a+b.dia,0)/last7.length);
+  const avgBpm = Math.round(last7.reduce((a,b)=>a+b.bpm,0)/last7.length);
+  document.getElementById("weekly-stats").innerHTML = [
+    {label:"Prom. SYS",val:avgSys},{label:"Prom. DIA",val:avgDia},{label:"Prom. BPM",val:avgBpm}
+  ].map(s=>`
+    <div style="text-align:center;padding:8px;background:#f8fafc;border-radius:10px">
+      <p class="mono" style="font-size:22px;font-weight:700">${s.val}</p>
+      <p style="font-size:10px;color:var(--text3);margin-top:2px">${s.label}</p>
+    </div>`).join("");
+}
+
+function buildChart(){
+  const last7 = history.slice(-7);
+  const labels = last7.map(r=>r.date);
+  const canvas = document.getElementById("mainChart");
+
+  if(chartInstance){ chartInstance.destroy(); chartInstance=null; }
+
+  const ctx = canvas.getContext("2d");
+
+  if(currentChart === "pressure"){
+    chartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Sistólica",
+            data: last7.map(r=>r.sys),
+            borderColor: "#ef4444",
+            backgroundColor: "rgba(239,68,68,.1)",
+            borderWidth: 2.5,
+            pointRadius: 4,
+            pointBackgroundColor: "#ef4444",
+            fill: true,
+            tension: 0.3
+          },
+          {
+            label: "Diastólica",
+            data: last7.map(r=>r.dia),
+            borderColor: "#0066ff",
+            backgroundColor: "rgba(0,102,255,.08)",
+            borderWidth: 2.5,
+            pointRadius: 4,
+            pointBackgroundColor: "#0066ff",
+            fill: true,
+            tension: 0.3
+          }
+        ]
+      },
+      options: chartOptions(50, 180)
+    });
+  } else {
+    chartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [{
+          label: "BPM",
+          data: last7.map(r=>r.bpm),
+          borderColor: "#22c55e",
+          backgroundColor: "rgba(34,197,94,.1)",
+          borderWidth: 2.5,
+          pointRadius: 4,
+          pointBackgroundColor: "#22c55e",
+          fill: true,
+          tension: 0.3
+        }]
+      },
+      options: chartOptions(50, 110)
+    });
+  }
+}
+
+function chartOptions(min, max){
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { intersect: false, mode: "index" },
+    plugins: {
+      legend: { display: true, position:"bottom", labels:{ boxWidth:10, padding:14, font:{family:"'DM Sans',sans-serif",size:11} } },
+      tooltip: {
+        backgroundColor: "#fff",
+        titleColor: "#0f172a",
+        bodyColor: "#64748b",
+        borderColor: "#e2e8f0",
+        borderWidth: 1,
+        cornerRadius: 12,
+        padding: 12,
+        bodyFont: { family: "'Space Mono',monospace", size: 12 },
+        titleFont: { family: "'DM Sans',sans-serif", size: 12, weight: 600 }
+      }
+    },
+    scales: {
+      x: { grid:{display:false}, ticks:{font:{family:"'DM Sans',sans-serif",size:11},color:"#94a3b8"}, border:{display:false} },
+      y: { min, max, grid:{color:"#f1f5f9"}, ticks:{font:{family:"'DM Sans',sans-serif",size:11},color:"#94a3b8"}, border:{display:false} }
+    }
+  };
+}
+
+// ═══════════════════════════════════════
+//  PROFILE PAGE
+// ═══════════════════════════════════════
+function renderProfile(){
+  const fields = [
+    {key:"nombre",label:"Nombre completo",icon:"👤"},
+    {key:"edad",label:"Edad",icon:"🎂",suffix:"años"},
+    {key:"peso",label:"Peso",icon:"⚖️",suffix:"kg"},
+    {key:"sexo",label:"Sexo",icon:"⚧"},
+    {key:"antecedentes",label:"Antecedentes médicos",icon:"📋"}
+  ];
+  document.getElementById("profile-fields").innerHTML = fields.map((f,i)=>`
+    <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;${i<fields.length-1?"border-bottom:1px solid var(--border)":""}">
+      <span style="font-size:18px;width:28px;text-align:center">${f.icon}</span>
+      <div style="flex:1">
+        <p style="font-size:11px;color:var(--text3);margin-bottom:2px">${f.label}</p>
+        <input class="profile-input" value="${profile[f.key]}" onchange="updateProfile('${f.key}',this.value)">
+      </div>
+      ${f.suffix?`<span style="font-size:12px;color:var(--text3)">${f.suffix}</span>`:""}
+    </div>`).join("");
+
+  document.getElementById("avatar").textContent = profile.nombre.charAt(0);
+  document.getElementById("profile-name-display").textContent = profile.nombre;
+
+  const actions = [
+    {icon:"📄",label:"Exportar historial PDF",desc:"Descargar reporte completo"},
+    {icon:"📤",label:"Compartir mediciones",desc:"Enviar a médico o familiar"},
+    {icon:"🔔",label:"Configurar alarmas",desc:"Recordatorios y alertas"}
+  ];
+  document.getElementById("profile-actions").innerHTML = actions.map((a,i)=>`
+    <div style="display:flex;align-items:center;gap:12px;padding:14px 16px;cursor:pointer;${i<2?"border-bottom:1px solid var(--border)":""}">
+      <span style="font-size:20px">${a.icon}</span>
+      <div style="flex:1">
+        <p style="font-size:13px;font-weight:600">${a.label}</p>
+        <p style="font-size:11px;color:var(--text3)">${a.desc}</p>
+      </div>
+      <span style="color:var(--text3);font-size:16px">›</span>
+    </div>`).join("");
+}
+
+function updateProfile(key, val){
+  profile[key] = val;
+  if(key==="nombre"){
+    document.getElementById("avatar").textContent = val.charAt(0);
+    document.getElementById("profile-name-display").textContent = val;
+  }
+}
+
+// ═══════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════
+function init(){
+  renderHome();
+  renderBluetooth();
+  renderProfile();
+}
+init();
+</script>
+</body>
+</html>
